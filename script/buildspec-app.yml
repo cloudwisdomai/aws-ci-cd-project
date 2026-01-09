@@ -1,0 +1,27 @@
+version: 0.2
+phases:
+  install:
+    commands:
+    # Setup SSH
+    - mkdir -p ~/.ssh
+    - aws secretsmanager get-secret-value --secret-id EC2_SSH_KEY --query 'SecretString' --output text > ~/.ssh/ec2.pem
+    - chmod 600 ~/.ssh/ec2.pem
+    - echo "Testing SSH connection..."
+    - cat ~/.ssh/ec2.pem
+    - ssh -i ~/.ssh/ec2.pem -o StrictHostKeyChecking=no ubuntu@${EC2_HOST} 'echo "SSH connection successful"'
+  pre_build:
+    commands:
+    - aws ecr get-login-password --region ${AWS_DEFAULT_REGION} | docker login --username AWS --password-stdin ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com
+    - REPOSITORY_URI=${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com/${IMAGE_REPO_NAME}
+    - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)
+  build:
+    commands:
+    - docker build -t $REPOSITORY_URI:$IMAGE_TAG .
+    - docker tag $REPOSITORY_URI:$IMAGE_TAG $REPOSITORY_URI:latest
+  post_build:
+    commands:
+    - docker push $REPOSITORY_URI:$IMAGE_TAG
+    - docker push $REPOSITORY_URI:latest
+    - echo "Deploying to EC2..."
+    - chmod +x script/deploy.sh
+    - ssh -i ~/.ssh/ec2.pem -o StrictHostKeyChecking=no ubuntu@${EC2_HOST} 'bash -s' < script/deploy.sh
